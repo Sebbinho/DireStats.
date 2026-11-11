@@ -7,5 +7,7 @@
     </base-config>
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">sinfonia4you.it</domain>
+        <domain includeSubdomains="true">aia-figc.it</domain>
+        <domain includeSubdomains="true">figc.it</domain>
     </domain-config>
 </network-security-config>

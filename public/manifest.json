@@ -1,18 +1,12 @@
 {
-  "short_name": "Partite",
-  "name": "Gestione Partite Arbitri",
+  "short_name": "DireStats.",
+  "name": "DireStats.",
   "icons": [
     {
-      "src": "/icon-192.png",
+      "src": "/logo%20tondo.png",
       "type": "image/png",
-      "sizes": "192x192",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "/icon-512.png",
-      "type": "image/png",
-      "sizes": "512x512",
-      "purpose": "any maskable"
+      "sizes": "2000x2000",
+      "purpose": "any"
     }
   ],
   "start_url": "/",

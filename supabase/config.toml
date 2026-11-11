@@ -1,0 +1,8 @@
+[functions.sincronizza-partita]
+verify_jwt = false
+
+[functions.automazione-config]
+verify_jwt = false
+
+[functions.admin-console]
+verify_jwt = false
