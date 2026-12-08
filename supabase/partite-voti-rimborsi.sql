@@ -12,3 +12,8 @@ ALTER TABLE public.partite
   ALTER COLUMN voto SET NOT NULL,
   ALTER COLUMN percepito SET DEFAULT false,
   ALTER COLUMN percepito SET NOT NULL;
+
+ALTER TABLE public.partite
+  ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.partite TO authenticated;

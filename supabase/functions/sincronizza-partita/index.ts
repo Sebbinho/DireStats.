@@ -314,6 +314,7 @@ Deno.serve(async (request) => {
     importo: parseItalianNumber(body.rimborso),
     km: parseItalianNumber(body.distanza),
     user_id: userId,
+    updated_at: new Date().toISOString(),
   };
 
   const result = existing

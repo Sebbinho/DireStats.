@@ -9,8 +9,10 @@ import { ObiettiviFocus } from './ObiettiviFocus';
 import { PartiteRiunioni } from './PartiteRiunioni';
 import { AdminDashboard } from './AdminDashboard';
 import { AutomazioneTutorial } from './AutomazioneTutorial';
+import { LogoSezioneAIA } from './LogoSezioneAIA';
 import { aggregaStagioni, annoInizioStagione, dataGaraInLocale, indiceMeseStagione, isCoppaAmichevole, MESI_STAGIONE } from '../lib/stagioni';
 import type { FiltroElenco, Impegno, Partita, TipoImpegno } from '../types/direstats';
+import { isRegioneAia, isSezioneAia, sezioniAia, type RegioneAia } from '../data/sezioniAia';
 import {
   EMPTY_QUIZ_PROGRESS,
   QUIZ_PROGRESS_UPDATED_EVENT,
@@ -1035,6 +1037,8 @@ function dataDaDatabase(data: string): string {
 
 function dbRowToPartita(row: Record<string, unknown>): Partita {
   const dataIt = typeof row.data === 'string' ? dataDaDatabase(row.data) : String(row.data ?? '');
+  const percepito = row.percepito === true
+    || (typeof row.percepito === 'string' && row.percepito.toLowerCase() === 'true');
   const focusCorretti = Array.isArray(row.focus_corretti)
     ? row.focus_corretti.filter((valore): valore is string => typeof valore === 'string')
     : [];
@@ -1048,7 +1052,7 @@ function dbRowToPartita(row: Record<string, unknown>): Partita {
     squadra2: String(row.squadra2 ?? ''),
     data: dataIt,
     importo: Number(row.importo) || 0,
-    percepito: Boolean(row.percepito),
+    percepito,
     voto: Number(row.voto) || 0,
     km: Number(row.km) || 0,
     gialliS1: Number(row.gialli_s1) || 0,
@@ -1211,7 +1215,7 @@ function isRisultatoSvuotamento(value: unknown): value is { eliminati: number; g
 function richiedeMigrazionePartite(error: unknown): boolean {
   if (typeof error !== 'object' || error === null || !('code' in error) || !('message' in error)) return false;
   return error.code === 'PGRST204' &&
-    /gialli_s1|rossi_s1|gialli_s2|rossi_s2|nota_correzione|correzione_verificata|focus_corretti|focus_da_correggere|updated_at/i.test(String(error.message));
+    /voto|percepito|gialli_s1|rossi_s1|gialli_s2|rossi_s2|nota_correzione|correzione_verificata|focus_corretti|focus_da_correggere|updated_at/i.test(String(error.message));
 }
 
 function richiedeMigrazioneFocusPartita(error: unknown): boolean {
@@ -1333,6 +1337,28 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
   const chartCarouselRef = useRef<HTMLDivElement | null>(null);
   const [categorieVotiAperte, setCategorieVotiAperte] = useState<Set<string>>(() => new Set());
   const [session, setSession] = useState<Session | null>(null);
+  const [sezioneAiaDraft, setSezioneAiaDraft] = useState<{
+    userId: string;
+    regione: RegioneAia | '';
+    sezione: string;
+  } | null>(null);
+  const [salvataggioSezioneAia, setSalvataggioSezioneAia] = useState(false);
+  const [messaggioSezioneAia, setMessaggioSezioneAia] = useState('');
+  const metadataRegioneAia = isRegioneAia(session?.user.user_metadata?.aia_region)
+    ? session.user.user_metadata.aia_region
+    : '';
+  const metadataSezioneAia = metadataRegioneAia
+    && isSezioneAia(metadataRegioneAia, session?.user.user_metadata?.aia_section)
+    ? session.user.user_metadata.aia_section
+    : '';
+  const draftSezioneAiaAttiva = session?.user.id === sezioneAiaDraft?.userId;
+  const regioneAia = draftSezioneAiaAttiva ? sezioneAiaDraft?.regione ?? '' : metadataRegioneAia;
+  const sezioneAia = draftSezioneAiaAttiva ? sezioneAiaDraft?.sezione ?? '' : metadataSezioneAia;
+  const aggiornaSezioneAiaDraft = (regione: RegioneAia | '', sezione: string) => {
+    if (!session) return;
+    setSezioneAiaDraft({ userId: session.user.id, regione, sezione });
+    setMessaggioSezioneAia('');
+  };
   const [authLoading, setAuthLoading] = useState(() => Boolean(supabase));
   const [authModalita, setAuthModalita] = useState<'login' | 'register'>('login');
   const [nomeUtente, setNomeUtente] = useState('');
@@ -1619,6 +1645,40 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     }
   };
 
+  const salvaSezioneAia = async (rimuovi = false) => {
+    if (!session || !supabase || salvataggioSezioneAia) return;
+    if (!rimuovi && (!regioneAia || !isSezioneAia(regioneAia, sezioneAia))) {
+      setMessaggioSezioneAia('Scegli prima il comitato e la sezione.');
+      return;
+    }
+
+    setSalvataggioSezioneAia(true);
+    setMessaggioSezioneAia('');
+    try {
+      const { data, error } = await supabase.auth.updateUser({
+        data: {
+          ...session.user.user_metadata,
+          aia_region: rimuovi ? null : regioneAia,
+          aia_section: rimuovi ? null : sezioneAia
+        }
+      });
+      if (error) throw error;
+      if (!data.user) throw new Error('Supabase non ha restituito il profilo aggiornato.');
+      setSession(current => current ? { ...current, user: data.user } : current);
+      setSezioneAiaDraft(null);
+      if (rimuovi) {
+        setMessaggioSezioneAia('Sezione rimossa dal tuo profilo.');
+      } else {
+        setMessaggioSezioneAia('Sezione salvata nel tuo profilo.');
+      }
+    } catch (error: unknown) {
+      console.error('Errore salvataggio sezione AIA:', error);
+      setMessaggioSezioneAia('Non è stato possibile salvare la sezione. Riprova.');
+    } finally {
+      setSalvataggioSezioneAia(false);
+    }
+  };
+
   const aggiungiObiettivoFocus = async (valore: string) => {
     const aggiornati = [...obiettiviFocus.filter(obiettivo => obiettivo.trim()), valore];
     setObiettiviFocus(aggiornati);
@@ -1683,6 +1743,63 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
       return false;
     } finally {
       syncInCorso.current = false;
+    }
+  };
+
+  const aggiornaCampiVotoPagamentoSuCloud = async (p: Partita): Promise<boolean> => {
+    const uid = userIdAttivo();
+    if (!uid || !supabase) return false;
+
+    const id = partitaIdNumerico(p.id);
+    const voto = Math.max(0, Number(p.voto) || 0);
+    const percepito = Boolean(p.percepito);
+    const updatedAt = p.aggiornataIl ?? new Date().toISOString();
+
+    try {
+      const { data, error } = await supabase
+        .from('partite')
+        .update({
+          voto,
+          percepito,
+          updated_at: updatedAt
+        })
+        .eq('id', id)
+        .eq('user_id', uid)
+        .select('id,voto,percepito')
+        .maybeSingle();
+
+      if (error) {
+        console.error('Errore aggiornamento voto/rimborso:', error);
+        setSyncErroreMsg(richiedeMigrazionePartite(error)
+          ? 'Supabase non dispone ancora delle colonne voto/rimborso aggiornate.'
+          : `Non è stato possibile aggiornare voto/rimborso su Supabase: ${error.message}`);
+        setSyncCloudStatus('error');
+        return false;
+      }
+      if (!data) {
+        setSyncErroreMsg('La gara cloud non è stata trovata: aggiorna prima la sincronizzazione.');
+        setSyncCloudStatus('error');
+        return false;
+      }
+
+      const votoRemoto = Number(data.voto) || 0;
+      const percepitoRemoto = data.percepito === true
+        || (typeof data.percepito === 'string' && data.percepito.toLowerCase() === 'true');
+      if (Math.abs(votoRemoto - voto) > 0.001 || percepitoRemoto !== percepito) {
+        setSyncErroreMsg('Supabase ha confermato valori diversi da quelli salvati.');
+        setSyncCloudStatus('error');
+        return false;
+      }
+
+      setSyncErroreMsg('');
+      setSyncCloudStatus('ok');
+      return true;
+    } catch (error: unknown) {
+      const message = testoErrore(error);
+      console.error('Errore verifica voto/rimborso su Supabase:', error);
+      setSyncErroreMsg(`Non è stato possibile verificare voto/rimborso su Supabase: ${message}`);
+      setSyncCloudStatus('error');
+      return false;
     }
   };
 
@@ -1954,6 +2071,9 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
 
   const themePalette = themePalettes[theme];
   const S = getStyles(themePalette, isStandaloneWebApp, Capacitor.isNativePlatform());
+  const sezioneAiaSalvata = session?.user.user_metadata?.aia_region === regioneAia
+    && session?.user.user_metadata?.aia_section === sezioneAia;
+  const sezioneAiaValida = Boolean(regioneAia && isSezioneAia(regioneAia, sezioneAia));
   const statsSectionIndex = (['finanza', 'voti', 'distanze'] as const).indexOf(statsSection);
   const apriModale = () => {
     if (modalCloseTimerRef.current !== null) window.clearTimeout(modalCloseTimerRef.current);
@@ -2032,7 +2152,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     partiteRef.current = nuovePartite;
     if (selectedPartita?.id === partita.id) setSelectedPartita(aggiornata);
     if (!userIdAttivo()) return;
-    const caricata = await caricaRigaSuCloud(aggiornata);
+    const caricata = await aggiornaCampiVotoPagamentoSuCloud(aggiornata);
     if (caricata) {
       void sincronizzaCloud(nuovePartite, true);
     } else {
@@ -2328,7 +2448,10 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
 
     if (userIdAttivo()) {
       const salvata = await caricaRigaSuCloud(nuovaGara);
-      if (salvata) {
+      const campiConfermati = salvata
+        ? await aggiornaCampiVotoPagamentoSuCloud(nuovaGara)
+        : false;
+      if (salvata && campiConfermati) {
         void sincronizzaCloud(aggiornate, true);
       } else {
         alert('La partita è stata salvata su questo dispositivo, ma voto e rimborso non sono stati confermati su Supabase. Controlla la sincronizzazione nelle impostazioni.');
@@ -2528,6 +2651,8 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
 
   const esciAccount = async () => {
     if (supabase) await supabase.auth.signOut();
+    setSezioneAiaDraft(null);
+    setMessaggioSezioneAia('');
     setPassword('');
     setAuthErrore('');
   };
@@ -3481,6 +3606,77 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
                 <div style={S.profileStatLab}>Media</div>
               </div>
             </div>
+
+            <section className="direstats-aia-section" aria-labelledby="direstats-aia-title">
+              <div className="direstats-aia-heading">
+                <h2 id="direstats-aia-title">La mia sezione<span>.</span></h2>
+                <p>Scegli comitato e sezione per creare il tuo logo personale.</p>
+              </div>
+
+              <div className="direstats-aia-selects">
+                <label>
+                  <span>Comitato / regione</span>
+                  <select
+                    value={regioneAia}
+                    onChange={event => {
+                      const value = event.target.value;
+                      aggiornaSezioneAiaDraft(isRegioneAia(value) ? value : '', '');
+                    }}
+                  >
+                    <option value="">Scegli un comitato</option>
+                    {Object.keys(sezioniAia).map(regione => (
+                      <option key={regione} value={regione}>{regione}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  <span>Sezione AIA</span>
+                  <select
+                    value={sezioneAia}
+                    disabled={!regioneAia}
+                    onChange={event => {
+                      aggiornaSezioneAiaDraft(regioneAia, event.target.value);
+                    }}
+                  >
+                    <option value="">Scegli una sezione</option>
+                    {regioneAia && sezioniAia[regioneAia].map(nome => (
+                      <option key={nome} value={nome}>{nome}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {sezioneAiaValida && (
+                <LogoSezioneAIA nome={sezioneAia} />
+              )}
+
+              <div className="direstats-aia-actions">
+                <button
+                  type="button"
+                  disabled={!sezioneAiaValida || sezioneAiaSalvata || salvataggioSezioneAia}
+                  onClick={() => { void salvaSezioneAia(); }}
+                >
+                  {salvataggioSezioneAia ? 'Salvataggio…' : sezioneAiaSalvata ? 'Sezione salvata' : 'Salva sezione'}
+                </button>
+                {session.user.user_metadata?.aia_section && (
+                  <button
+                    type="button"
+                    className="direstats-aia-remove"
+                    disabled={salvataggioSezioneAia}
+                    onClick={() => { void salvaSezioneAia(true); }}
+                  >
+                    Rimuovi
+                  </button>
+                )}
+              </div>
+
+              {messaggioSezioneAia && (
+                <p className="direstats-aia-message" role="status" aria-live="polite">
+                  {messaggioSezioneAia}
+                </p>
+              )}
+            </section>
 
             <ObiettiviFocus
               id="direstats-profile-focus-title"

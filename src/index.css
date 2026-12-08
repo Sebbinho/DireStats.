@@ -648,6 +648,14 @@ body {
 }
 
 @media (max-width: 480px) {
+  .direstats-aia-selects {
+    grid-template-columns: 1fr;
+  }
+
+  .direstats-aia-logo {
+    width: min(100%, 270px);
+  }
+
   .direstats-settings-header h1 {
     font-size: 29px;
   }
@@ -1886,6 +1894,117 @@ p {
   margin: 0 0 12px;
   color: #ff6b6b;
   font-size: 13px;
+}
+
+.direstats-aia-section {
+  display: grid;
+  gap: 14px;
+  margin: 18px 0 24px;
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--chart-surface);
+  color: var(--text-h);
+}
+
+.direstats-aia-heading h2 {
+  margin: 0;
+  color: var(--text-h);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+.direstats-aia-heading h2 span {
+  color: var(--accent);
+}
+
+.direstats-aia-heading p {
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.direstats-aia-selects {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.direstats-aia-selects label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.direstats-aia-selects select {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 0 30px 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text-h);
+  font: inherit;
+  font-size: 16px;
+}
+
+.direstats-aia-selects select:disabled {
+  opacity: 0.55;
+}
+
+.direstats-aia-logo {
+  width: min(100%, 300px);
+  justify-self: center;
+  overflow: hidden;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #07539a, #06366f);
+  box-shadow: 0 12px 28px rgba(0, 20, 54, 0.2);
+}
+
+.direstats-aia-logo-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.direstats-aia-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.direstats-aia-actions button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.direstats-aia-actions button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.direstats-aia-actions .direstats-aia-remove {
+  background: transparent;
+  color: #ff6b6b;
+}
+
+.direstats-aia-message {
+  color: var(--text);
+  font-size: 12px;
 }
 
 .admin-console {
