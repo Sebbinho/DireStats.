@@ -77,6 +77,7 @@ const PARTITE_ELIMINATE_KEY = 'partite-eliminate-ids';
 const IMPEGNI_ELIMINATI_KEY = 'impegni-eliminati-ids';
 const PARTITE_SYNC_GENERATION_KEY = 'partite-sync-generation-';
 const IMPEGNI_SYNC_GENERATION_KEY = 'impegni-sync-generation-';
+const PARTITE_PAGAMENTI_BACKFILL_KEY = 'partite-pagamenti-backfill-v1-';
 
 function generationStorageKey(userId: string): string {
   return `${PARTITE_SYNC_GENERATION_KEY}${userId}`;
@@ -84,6 +85,10 @@ function generationStorageKey(userId: string): string {
 
 function impegniGenerationStorageKey(userId: string): string {
   return `${IMPEGNI_SYNC_GENERATION_KEY}${userId}`;
+}
+
+function pagamentiBackfillStorageKey(userId: string): string {
+  return `${PARTITE_PAGAMENTI_BACKFILL_KEY}${userId}`;
 }
 
 function messaggioErroreAuth(error: unknown): string {
@@ -1223,6 +1228,15 @@ function richiedeMigrazioneFocusPartita(error: unknown): boolean {
   return error.code === 'PGRST204' && /focus_corretti|focus_da_correggere/i.test(String(error.message));
 }
 
+function migrazionePartiteRichiesta(error: unknown): string {
+  if (richiedeMigrazioneFocusPartita(error)) return 'supabase/focus-partita.sql';
+  if (typeof error === 'object' && error !== null && 'message' in error &&
+      /voto|percepito|updated_at/i.test(String(error.message))) {
+    return 'supabase/partite-voti-rimborsi.sql';
+  }
+  return 'supabase/stagioni-provvedimenti-correzioni.sql';
+}
+
 function richiedeMigrazioneFocus(error: unknown): boolean {
   if (typeof error !== 'object' || error === null || !('code' in error) || !('message' in error)) return false;
   return (error.code === 'PGRST205' || error.code === '42P01') &&
@@ -1719,7 +1733,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
         const migrazione = richiedeMigrazionePartite(error);
         if (migrazione) schemaPartiteNonDisponibile.current = true;
         setSyncErroreMsg(migrazione
-          ? `Aggiorna lo schema Supabase eseguendo ${richiedeMigrazioneFocusPartita(error) ? 'supabase/focus-partita.sql' : 'supabase/stagioni-provvedimenti-correzioni.sql'}. Dettaglio: ${error.message}`
+          ? `Aggiorna lo schema Supabase eseguendo ${migrazionePartiteRichiesta(error)}. Dettaglio: ${error.message}`
           : `Impossibile salvare i dati della partita su Supabase: ${error.message}`);
         setSyncCloudStatus('error');
         return false;
@@ -1737,7 +1751,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
       const migrazione = richiedeMigrazionePartite(error);
       if (migrazione) schemaPartiteNonDisponibile.current = true;
       setSyncErroreMsg(migrazione
-        ? `Aggiorna lo schema Supabase eseguendo ${richiedeMigrazioneFocusPartita(error) ? 'supabase/focus-partita.sql' : 'supabase/stagioni-provvedimenti-correzioni.sql'}. Dettaglio: ${message}`
+        ? `Aggiorna lo schema Supabase eseguendo ${migrazionePartiteRichiesta(error)}. Dettaglio: ${message}`
         : `Impossibile salvare i dati della partita su Supabase: ${message}`);
       setSyncCloudStatus('error');
       return false;
@@ -1750,42 +1764,42 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     const uid = userIdAttivo();
     if (!uid || !supabase) return false;
 
-    const id = partitaIdNumerico(p.id);
     const voto = Math.max(0, Number(p.voto) || 0);
     const percepito = Boolean(p.percepito);
-    const updatedAt = p.aggiornataIl ?? new Date().toISOString();
+    while (syncInCorso.current && !svuotaInCorso.current) {
+      await new Promise<void>(resolve => window.setTimeout(resolve, 50));
+    }
+    if (svuotaInCorso.current) return false;
 
+    syncInCorso.current = true;
     try {
-      const { data, error } = await supabase
+      const salvaRiga = (includeFocus: boolean) => supabase
         .from('partite')
-        .update({
-          voto,
-          percepito,
-          updated_at: updatedAt
-        })
-        .eq('id', id)
-        .eq('user_id', uid)
-        .select('id,voto,percepito')
-        .maybeSingle();
+        .upsert(partitaToDbRow(p, uid, includeFocus), { onConflict: 'id' })
+        .select('id,user_id,voto,percepito')
+        .single();
+      let { data, error } = await salvaRiga(!focusPartitaCloudNonDisponibile.current);
+      if (error && richiedeMigrazioneFocusPartita(error)) {
+        focusPartitaCloudNonDisponibile.current = true;
+        ({ data, error } = await salvaRiga(false));
+      }
 
       if (error) {
         console.error('Errore aggiornamento voto/rimborso:', error);
-        setSyncErroreMsg(richiedeMigrazionePartite(error)
-          ? 'Supabase non dispone ancora delle colonne voto/rimborso aggiornate.'
+        const migrazione = richiedeMigrazionePartite(error);
+        if (migrazione) schemaPartiteNonDisponibile.current = true;
+        setSyncErroreMsg(migrazione
+          ? `Aggiorna lo schema Supabase eseguendo ${migrazionePartiteRichiesta(error)}. Dettaglio: ${error.message}`
           : `Non è stato possibile aggiornare voto/rimborso su Supabase: ${error.message}`);
         setSyncCloudStatus('error');
         return false;
       }
-      if (!data) {
-        setSyncErroreMsg('La gara cloud non è stata trovata: aggiorna prima la sincronizzazione.');
-        setSyncCloudStatus('error');
-        return false;
-      }
+      if (!data) throw new Error('Supabase non ha restituito la gara aggiornata.');
 
       const votoRemoto = Number(data.voto) || 0;
       const percepitoRemoto = data.percepito === true
         || (typeof data.percepito === 'string' && data.percepito.toLowerCase() === 'true');
-      if (Math.abs(votoRemoto - voto) > 0.001 || percepitoRemoto !== percepito) {
+      if (String(data.user_id) !== uid || Math.abs(votoRemoto - voto) > 0.001 || percepitoRemoto !== percepito) {
         setSyncErroreMsg('Supabase ha confermato valori diversi da quelli salvati.');
         setSyncCloudStatus('error');
         return false;
@@ -1800,6 +1814,8 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
       setSyncErroreMsg(`Non è stato possibile verificare voto/rimborso su Supabase: ${message}`);
       setSyncCloudStatus('error');
       return false;
+    } finally {
+      syncInCorso.current = false;
     }
   };
 
@@ -1873,6 +1889,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
       const eliminatiRecenti = leggiIdsEliminati();
       const tombstoneRecenti = new Set([...eliminatiRecenti].map(id => String(partitaIdNumerico(id))));
       const localeVisibile = locale.filter(p => !tombstoneRecenti.has(String(partitaIdNumerico(p.id))));
+      const backfillPagamentiDaEseguire = localStorage.getItem(pagamentiBackfillStorageKey(uid)) !== '1';
 
       if (eliminazioniNonRiuscite.length > 0) {
         const message = 'Supabase non ha eliminato alcune partite. Verifica che la policy auth_delete_own sia attiva eseguendo supabase/rls-partite.sql nel SQL Editor.';
@@ -1887,6 +1904,41 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
       salvaIdsEliminati(new Set([...eliminatiRecenti].filter(id =>
         !eliminatiElaborati.has(String(partitaIdNumerico(id)))
       )));
+
+      if (backfillPagamentiDaEseguire) {
+        const localePerId = new Map(localeVisibile.map(p => [String(partitaIdNumerico(p.id)), p]));
+        for (const rigaRemota of remoteRows ?? []) {
+          const partitaLocale = localePerId.get(String(partitaIdNumerico(String(rigaRemota.id))));
+          if (!partitaLocale) continue;
+
+          const partitaRemota = dbRowToPartita(rigaRemota as Record<string, unknown>);
+          const aggiornaRimborso = partitaLocale.percepito && !partitaRemota.percepito;
+          const votoLocale = Math.max(0, Number(partitaLocale.voto) || 0);
+          const aggiornaVoto = votoLocale > 0 && (Number(partitaRemota.voto) || 0) <= 0;
+          if (!aggiornaRimborso && !aggiornaVoto) continue;
+
+          const valori = {
+            ...(aggiornaRimborso ? { percepito: true } : {}),
+            ...(aggiornaVoto ? { voto: votoLocale } : {}),
+            updated_at: new Date().toISOString()
+          };
+          const { data, error } = await supabase
+            .from('partite')
+            .update(valori)
+            .eq('id', partitaIdNumerico(String(rigaRemota.id)))
+            .eq('user_id', uid)
+            .select('id,user_id,voto,percepito,updated_at')
+            .maybeSingle();
+          if (error) throw error;
+          if (!data || String(data.user_id) !== uid ||
+              (aggiornaRimborso && data.percepito !== true) ||
+              (aggiornaVoto && Math.abs(Number(data.voto) - votoLocale) > 0.001)) {
+            throw new Error(`Supabase non ha confermato il recupero del rimborso per ${partitaLocale.squadra1} - ${partitaLocale.squadra2}.`);
+          }
+          Object.assign(rigaRemota, data);
+        }
+      }
+
       const remote = (remoteRows ?? [])
         .map(row => dbRowToPartita(row as Record<string, unknown>))
         .filter(p => !tombstoneRecenti.has(String(partitaIdNumerico(p.id))));
@@ -1909,9 +1961,31 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
         }
       }
 
+      const { data: righeVerificate, error: erroreVerificaScrittura } = await supabase
+        .from('partite')
+        .select('id,user_id,voto,percepito')
+        .eq('user_id', uid);
+      if (erroreVerificaScrittura) throw erroreVerificaScrittura;
+      const verificatePerId = new Map((righeVerificate ?? []).map(riga => [
+        String(partitaIdNumerico(String(riga.id))),
+        riga
+      ]));
+      for (const partita of unite) {
+        const riga = verificatePerId.get(String(partitaIdNumerico(partita.id)));
+        const votoAtteso = Number(partita.voto) || 0;
+        if (!riga || String(riga.user_id) !== uid ||
+            Math.abs((Number(riga.voto) || 0) - votoAtteso) > 0.001 ||
+            (riga.percepito === true) !== Boolean(partita.percepito)) {
+          throw new Error(`Supabase non ha confermato voto o rimborso per ${partita.squadra1} - ${partita.squadra2}.`);
+        }
+      }
+
       setPartite(unite);
       partiteRef.current = unite;
       localStorage.setItem(generationKey, generation);
+      if (backfillPagamentiDaEseguire) {
+        localStorage.setItem(pagamentiBackfillStorageKey(uid), '1');
+      }
       setSyncErroreMsg(focusSoloLocale
         ? 'I focus per-gara restano salvati su questo dispositivo. Esegui supabase/focus-partita.sql per sincronizzarli.'
         : '');
@@ -1924,7 +1998,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
       console.error('Errore sincronizzazione Supabase:', error);
       if (migrazione) schemaPartiteNonDisponibile.current = true;
       setSyncErroreMsg(migrazione
-        ? `Aggiorna lo schema Supabase eseguendo ${richiedeMigrazioneFocusPartita(error) ? 'supabase/focus-partita.sql' : 'supabase/stagioni-provvedimenti-correzioni.sql'}. Dettaglio: ${message}`
+        ? `Aggiorna lo schema Supabase eseguendo ${migrazionePartiteRichiesta(error)}. Dettaglio: ${message}`
         : message);
       setSyncCloudStatus('error');
       return false;
@@ -2037,13 +2111,11 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     }
     sincronizzaCloud(undefined, true);
     sincronizzaImpegniCloud();
-    const intervallo = window.setInterval(() => {
-      if (!schemaPartiteNonDisponibile.current) void sincronizzaCloud(undefined, true);
-    }, 5000);
+    const intervallo = window.setInterval(() => void sincronizzaCloud(undefined, true), 5000);
     const intervalloImpegni = window.setInterval(() => sincronizzaImpegniCloud(), 5000);
     const onVisibile = () => {
       if (document.visibilityState === 'visible') {
-        if (!schemaPartiteNonDisponibile.current) void sincronizzaCloud(undefined, true);
+        void sincronizzaCloud(undefined, true);
         sincronizzaImpegniCloud();
       }
     };
@@ -2153,9 +2225,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     if (selectedPartita?.id === partita.id) setSelectedPartita(aggiornata);
     if (!userIdAttivo()) return;
     const caricata = await aggiornaCampiVotoPagamentoSuCloud(aggiornata);
-    if (caricata) {
-      void sincronizzaCloud(nuovePartite, true);
-    } else {
+    if (!caricata) {
       alert('Il pagamento è stato aggiornato su questo dispositivo, ma Supabase non ne ha confermato il salvataggio.');
     }
   };
