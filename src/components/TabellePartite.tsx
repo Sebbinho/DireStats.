@@ -127,10 +127,6 @@ function usernameDaSession(session: Session): string {
   return (session.user.email ?? '').replace(`@${AUTH_EMAIL_DOMAIN}`, '');
 }
 
-function chiaveObiettiviFocus(uid: string): string {
-  return `direstats-obiettivi-focus-${uid || 'locale'}`;
-}
-
 function normalizzaCategoriaSinfonia(categoria: string): string {
   const testo = categoria
     .replace(/\bC\s*\d+\s*(?:MASCHILE|FEMMINILE)\b/gi, '')
@@ -1194,6 +1190,10 @@ function leggiIdsEliminati(): Set<string> {
 }
 
 function salvaIdsEliminati(ids: Set<string>) {
+  if (ids.size === 0) {
+    localStorage.removeItem(PARTITE_ELIMINATE_KEY);
+    return;
+  }
   localStorage.setItem(PARTITE_ELIMINATE_KEY, JSON.stringify([...ids]));
 }
 
@@ -1207,14 +1207,11 @@ function leggiIdsImpegniEliminati(): Set<string> {
 }
 
 function salvaIdsImpegniEliminati(ids: Set<string>) {
+  if (ids.size === 0) {
+    localStorage.removeItem(IMPEGNI_ELIMINATI_KEY);
+    return;
+  }
   localStorage.setItem(IMPEGNI_ELIMINATI_KEY, JSON.stringify([...ids]));
-}
-
-function isRisultatoSvuotamento(value: unknown): value is { eliminati: number; generazione: string | number } {
-  if (typeof value !== 'object' || value === null) return false;
-  const result = value as Record<string, unknown>;
-  return typeof result.eliminati === 'number' &&
-    (typeof result.generazione === 'string' || typeof result.generazione === 'number');
 }
 
 function richiedeMigrazionePartite(error: unknown): boolean {
@@ -1292,14 +1289,8 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
   const [sinfoniaWebImportText, setSinfoniaWebImportText] = useState('');
   const [sinfoniaWebImportError, setSinfoniaWebImportError] = useState('');
   const [sinfoniaWebImportOpen, setSinfoniaWebImportOpen] = useState(false);
-  const [partite, setPartite] = useState<Partita[]>(() => {
-    const salvate = localStorage.getItem('partite-arbitro-vfinal');
-    return salvate ? ordinaPartiteRecenti(JSON.parse(salvate)) : [];
-  });
-  const [impegni, setImpegni] = useState<Impegno[]>(() => {
-    const salvati = localStorage.getItem('direstats-impegni');
-    return salvati ? ordinaImpegni(JSON.parse(salvati) as Impegno[]) : [];
-  });
+  const [partite, setPartite] = useState<Partita[]>([]);
+  const [impegni, setImpegni] = useState<Impegno[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isModalClosing, setIsModalClosing] = useState(false);
   const modalCloseTimerRef = useRef<number | null>(null);
@@ -1318,15 +1309,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
   const [rossiS2, setRossiS2] = useState('0');
   const [notaCorrezione, setNotaCorrezione] = useState('');
   const [correzioneDaVerificare, setCorrezioneDaVerificare] = useState<Partita | null>(null);
-  const [obiettiviFocus, setObiettiviFocus] = useState<string[]>(() => {
-    try {
-      const salvati: unknown = JSON.parse(localStorage.getItem('direstats-obiettivi-focus') ?? '[]');
-      return Array.isArray(salvati) ? salvati.filter((valore): valore is string => typeof valore === 'string').filter(valore => valore.trim()) : [];
-    } catch (error) {
-      console.error('Errore lettura obiettivi locali:', error);
-      return [];
-    }
-  });
+  const [obiettiviFocus, setObiettiviFocus] = useState<string[]>([]);
   const [obiettiviFocusMessaggio, setObiettiviFocusMessaggio] = useState('');
   const [salvataggioFocus, setSalvataggioFocus] = useState(false);
   const [vistaElenco, setVistaElenco] = useState<FiltroElenco>('partite');
@@ -1382,7 +1365,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
   const [syncCloudStatus, setSyncCloudStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [syncErroreMsg, setSyncErroreMsg] = useState('');
   const [impegniSyncErroreMsg, setImpegniSyncErroreMsg] = useState('');
-  const [svuotamentoInCorso, setSvuotamentoInCorso] = useState(false);
+  const [puliziaLocaleInCorso, setPuliziaLocaleInCorso] = useState(false);
   const [salvataggioInCorso, setSalvataggioInCorso] = useState(false);
   const partiteRef = useRef(partite);
   const impegniRef = useRef(impegni);
@@ -1555,27 +1538,20 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     impegniRef.current = impegni;
   }, [impegni]);
 
-  useEffect(() => {
-    localStorage.setItem('partite-arbitro-vfinal', JSON.stringify(partite));
-  }, [partite]);
-
-  useEffect(() => {
-    localStorage.setItem('direstats-impegni', JSON.stringify(impegni));
-  }, [impegni]);
-
   const userIdAttivo = () => session?.user?.id ?? '';
   useEffect(() => {
     const uid = session?.user?.id ?? '';
-    if (!uid) return;
-    if (!supabase) return;
+    if (!uid || !supabase) {
+      setObiettiviFocus([]);
+      return;
+    }
     let attivo = true;
     void (async () => {
       try {
         const { data, error } = await supabase.from('obiettivi_focus').select('obiettivi').eq('user_id', uid).maybeSingle();
         if (!attivo) return;
         if (error) {
-          console.error('Errore lettura obiettivi da Supabase:', error.message);
-          setObiettiviFocusMessaggio(richiedeMigrazioneFocus(error)
+          throw new Error(richiedeMigrazioneFocus(error)
             ? `Applica supabase/stagioni-provvedimenti-correzioni.sql per sincronizzare i focus. Dettaglio: ${error.message}`
             : `Impossibile caricare i focus dal cloud: ${error.message}`);
         }
@@ -1583,39 +1559,15 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
           const valori: unknown[] = data.obiettivi;
           const caricati = valori.filter((valore): valore is string => typeof valore === 'string').filter(valore => valore.trim());
           setObiettiviFocus(caricati);
-          localStorage.setItem(chiaveObiettiviFocus(uid), JSON.stringify(caricati));
         } else {
-          const locale = localStorage.getItem(chiaveObiettiviFocus(uid));
-          if (locale) {
-            try {
-              const valori: unknown = JSON.parse(locale);
-              if (Array.isArray(valori)) {
-                setObiettiviFocus(valori.filter((valore): valore is string => typeof valore === 'string').filter(valore => valore.trim()));
-              }
-            } catch (erroreLettura) {
-              console.error('Errore lettura obiettivi salvati sul dispositivo:', erroreLettura);
-              setObiettiviFocus([]);
-            }
-          } else {
-            setObiettiviFocus([]);
-          }
+          setObiettiviFocus([]);
         }
       } catch (error: unknown) {
         if (!attivo) return;
         const message = testoErrore(error);
         console.error('Errore lettura obiettivi da Supabase:', error);
         setObiettiviFocusMessaggio(`Impossibile caricare i focus dal cloud: ${message}`);
-        try {
-          const locale = localStorage.getItem(chiaveObiettiviFocus(uid));
-          if (locale) {
-            const valori: unknown = JSON.parse(locale);
-            if (Array.isArray(valori)) {
-              setObiettiviFocus(valori.filter((valore): valore is string => typeof valore === 'string').filter(valore => valore.trim()));
-            }
-          }
-        } catch (erroreLettura) {
-          console.error('Errore lettura obiettivi salvati sul dispositivo:', erroreLettura);
-        }
+        setObiettiviFocus([]);
       }
     })();
     return () => { attivo = false; };
@@ -1632,13 +1584,11 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
 
   const salvaObiettiviFocus = async (valori = obiettiviFocus) => {
     const uid = userIdAttivo();
-    const chiave = chiaveObiettiviFocus(uid);
     setSalvataggioFocus(true);
     setObiettiviFocusMessaggio('');
     try {
-      localStorage.setItem(chiave, JSON.stringify(valori));
       if (!uid || !supabase) {
-        setObiettiviFocusMessaggio('Focus salvati su questo dispositivo.');
+        setObiettiviFocusMessaggio('Accedi a un account per salvare i focus su Supabase.');
         return;
       }
       const { error } = await supabase.from('obiettivi_focus').upsert({
@@ -1720,7 +1670,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
             .from('partite')
             .upsert(partitaToDbRow(p, uid, false), { onConflict: 'id' });
           if (!erroreCompatibile) {
-            setSyncErroreMsg('I focus per-gara restano salvati su questo dispositivo. Esegui supabase/focus-partita.sql per sincronizzarli.');
+            setSyncErroreMsg('I focus per-gara non sono sincronizzati. Esegui supabase/focus-partita.sql; non verranno conservati localmente.');
             setSyncCloudStatus('error');
             return !focusRichiesti;
           }
@@ -1740,7 +1690,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
       }
       schemaPartiteNonDisponibile.current = false;
       if (!includeFocus && focusRichiesti) {
-        setSyncErroreMsg('I focus per-gara restano salvati su questo dispositivo. Esegui supabase/focus-partita.sql per sincronizzarli.');
+        setSyncErroreMsg('I focus per-gara non sono sincronizzati. Esegui supabase/focus-partita.sql; non verranno conservati localmente.');
         setSyncCloudStatus('error');
         return false;
       }
@@ -1987,7 +1937,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
         localStorage.setItem(pagamentiBackfillStorageKey(uid), '1');
       }
       setSyncErroreMsg(focusSoloLocale
-        ? 'I focus per-gara restano salvati su questo dispositivo. Esegui supabase/focus-partita.sql per sincronizzarli.'
+        ? 'I focus per-gara non sono sincronizzati. Esegui supabase/focus-partita.sql; non verranno conservati localmente.'
         : '');
       setSyncCloudStatus(focusSoloLocale ? 'error' : 'ok');
       schemaPartiteNonDisponibile.current = false;
@@ -2007,7 +1957,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     }
   };
 
-  const sincronizzaImpegniCloud = async (): Promise<boolean> => {
+  const sincronizzaImpegniCloud = async (localeOverride?: Impegno[]): Promise<boolean> => {
     const uid = userIdAttivo();
     if (!uid || !supabase) return false;
     if (svuotaInCorso.current) return false;
@@ -2016,7 +1966,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
         await new Promise<void>(resolve => window.setTimeout(resolve, 50));
       }
       if (svuotaInCorso.current) return false;
-      return sincronizzaImpegniCloud();
+      return sincronizzaImpegniCloud(localeOverride);
     }
 
     impegniSyncInCorso.current = true;
@@ -2078,7 +2028,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
       const eliminatiRecenti = leggiIdsImpegniEliminati();
       const rimanenti = new Set([...eliminatiRecenti].filter(id => idsRemoti.has(id)));
       const remote = (righe ?? []).map(row => impegnoDaRigaDatabase(row as Record<string, unknown>));
-      const unite = unisciImpegni(impegniRef.current, remote, rimanenti);
+      const unite = unisciImpegni(localeOverride ?? impegniRef.current, remote, rimanenti);
       if (unite.length > 0) {
         const { error } = await supabase
           .from('impegni')
@@ -2218,15 +2168,28 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
   }, []);
 
   const togglePagamentoPartita = async (partita: Partita) => {
-    const aggiornata = { ...partita, percepito: !partita.percepito, aggiornataIl: new Date().toISOString() };
+    if (!userIdAttivo()) {
+      alert('Accedi al tuo account per aggiornare il rimborso su Supabase.');
+      return;
+    }
+
+    const partitaAttuale = partiteRef.current.find(p => p.id === partita.id) ?? partita;
+    const aggiornata = { ...partitaAttuale, percepito: !partitaAttuale.percepito, aggiornataIl: new Date().toISOString() };
     const nuovePartite = partiteRef.current.map(p => p.id === partita.id ? aggiornata : p);
     setPartite(nuovePartite);
     partiteRef.current = nuovePartite;
     if (selectedPartita?.id === partita.id) setSelectedPartita(aggiornata);
-    if (!userIdAttivo()) return;
     const caricata = await aggiornaCampiVotoPagamentoSuCloud(aggiornata);
     if (!caricata) {
-      alert('Il pagamento è stato aggiornato su questo dispositivo, ma Supabase non ne ha confermato il salvataggio.');
+      const ripristinate = partiteRef.current.map(p => p.id === partita.id && p.aggiornataIl === aggiornata.aggiornataIl
+        ? { ...p, percepito: partitaAttuale.percepito, aggiornataIl: partitaAttuale.aggiornataIl }
+        : p);
+      setPartite(ripristinate);
+      partiteRef.current = ripristinate;
+      if (selectedPartita?.id === partita.id) {
+        setSelectedPartita({ ...selectedPartita, percepito: partitaAttuale.percepito, aggiornataIl: partitaAttuale.aggiornataIl });
+      }
+      alert('Supabase non ha confermato il salvataggio del rimborso; la modifica è stata annullata.');
     }
   };
 
@@ -2524,7 +2487,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
       if (salvata && campiConfermati) {
         void sincronizzaCloud(aggiornate, true);
       } else {
-        alert('La partita è stata salvata su questo dispositivo, ma voto e rimborso non sono stati confermati su Supabase. Controlla la sincronizzazione nelle impostazioni.');
+        alert('Supabase non ha confermato il salvataggio di voto e rimborso. I dati non vengono conservati localmente; controlla la sincronizzazione prima di chiudere la pagina.');
       }
     }
     setSalvataggioInCorso(false);
@@ -2539,7 +2502,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     if (userIdAttivo()) {
       const eliminata = await sincronizzaCloud(nuove);
       if (!eliminata) {
-        alert('La partita è stata rimossa da questo dispositivo, ma Supabase non ne ha confermato l’eliminazione. Controlla lo stato della sincronizzazione nelle impostazioni.');
+        alert('Supabase non ha confermato l’eliminazione della partita. Controlla lo stato della sincronizzazione nelle impostazioni.');
       }
     }
   };
@@ -2576,7 +2539,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
 
     const sincronizzato = await sincronizzaImpegniCloud();
     if (!sincronizzato) {
-      alert('L’impegno è stato salvato su questo dispositivo, ma la sincronizzazione cloud non è riuscita. Verifica le impostazioni di Supabase.');
+      alert('Supabase non ha confermato il salvataggio dell’impegno. I dati non vengono conservati localmente; controlla la sincronizzazione prima di chiudere la pagina.');
     }
   };
 
@@ -2603,60 +2566,67 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     if (selectedImpegno?.id === id) chiudiTutto();
     const sincronizzato = await sincronizzaImpegniCloud();
     if (!sincronizzato) {
-      alert('L’impegno è stato rimosso da questo dispositivo, ma Supabase non ne ha confermato l’eliminazione.');
+      alert('Supabase non ha confermato l’eliminazione dell’impegno.');
     }
   };
 
-  const svuotaDatabase = async () => {
-    if (!window.confirm('Vuoi eliminare definitivamente tutte le partite e gli impegni, sia da questo dispositivo sia da Supabase? Questa operazione non si può annullare.')) return;
-    const uid = userIdAttivo();
-    if (!uid || !supabase) {
-      setSyncErroreMsg('Per eliminare i dati dal cloud devi essere autenticato e Supabase deve essere configurato.');
-      setSyncCloudStatus('error');
-      return;
-    }
-
+  const svuotaCacheBrowser = async () => {
+    if (!window.confirm('Rimuovere le vecchie copie dei dati salvate in questo browser? Non verrà eliminato nulla da Supabase; i dati del tuo account verranno ricaricati dal cloud.')) return;
     if (svuotaInCorso.current) return;
+
     svuotaInCorso.current = true;
-    setSvuotamentoInCorso(true);
-    setSyncCloudStatus('loading');
+    setPuliziaLocaleInCorso(true);
     try {
       while (syncInCorso.current || impegniSyncInCorso.current) {
         await new Promise<void>(resolve => window.setTimeout(resolve, 50));
       }
 
-      const { data: result, error: erroreEliminazione } = await supabase.rpc('elimina_tutte_mie_partite');
-      if (erroreEliminazione) {
-        console.error('Errore eliminazione dati Supabase:', erroreEliminazione);
-        throw new Error('Non è stato possibile eliminare i dati dal cloud. Riprova più tardi.');
+      const chiaviDaRimuovere = new Set([
+        'partite-arbitro-vfinal',
+        'direstats-impegni',
+        'direstats-obiettivi-focus',
+        PARTITE_ELIMINATE_KEY,
+        IMPEGNI_ELIMINATI_KEY
+      ]);
+      const prefissiDaRimuovere = [
+        'direstats-obiettivi-focus-',
+        PARTITE_SYNC_GENERATION_KEY,
+        IMPEGNI_SYNC_GENERATION_KEY,
+        PARTITE_PAGAMENTI_BACKFILL_KEY
+      ];
+      for (let indice = 0; indice < localStorage.length; indice += 1) {
+        const chiave = localStorage.key(indice);
+        if (chiave && prefissiDaRimuovere.some(prefisso => chiave.startsWith(prefisso))) {
+          chiaviDaRimuovere.add(chiave);
+        }
       }
-      if (!isRisultatoSvuotamento(result)) {
-        throw new Error('Supabase non ha restituito la conferma dell’eliminazione. Nessun dato locale è stato svuotato.');
-      }
-
-      setPartite([]);
-      partiteRef.current = [];
-      setImpegni([]);
-      impegniRef.current = [];
-      const { error: erroreObiettivi } = await supabase.from('obiettivi_focus').delete().eq('user_id', uid);
-      if (erroreObiettivi) throw new Error(`Partite e impegni eliminati, ma non è stato possibile eliminare i focus personali: ${erroreObiettivi.message}`);
-      setObiettiviFocus([]);
-      localStorage.removeItem(chiaveObiettiviFocus(uid));
-      localStorage.setItem(generationStorageKey(uid), String(result.generazione));
+      chiaviDaRimuovere.forEach(chiave => localStorage.removeItem(chiave));
       salvaIdsEliminati(new Set());
       salvaIdsImpegniEliminati(new Set());
-      setSyncErroreMsg('');
-      setSyncCloudStatus('ok');
-      alert(`Eliminazione completata: ${result.eliminati} record rimossi da Supabase e da questo dispositivo.`);
+
+      const uid = userIdAttivo();
+      if (!uid || !supabase) {
+        alert('Le vecchie copie locali sono state rimosse. Supabase non è stato modificato; accedi per ricaricare i dati del tuo account.');
+        return;
+      }
+
+      svuotaInCorso.current = false;
+      const [partiteRicaricate, impegniRicaricati] = await Promise.all([
+        sincronizzaCloud([], true),
+        sincronizzaImpegniCloud([])
+      ]);
+      if (!partiteRicaricate || !impegniRicaricati) {
+        alert('Le copie locali sono state rimosse e Supabase non è stato modificato, ma non è stato possibile ricaricare tutti i dati. Controlla la sincronizzazione e riprova.');
+        return;
+      }
+      alert('Copie locali rimosse. I dati salvati nel tuo account Supabase sono rimasti intatti e sono stati ricaricati.');
     } catch (error: unknown) {
       const message = testoErrore(error);
-      console.error('Errore svuotamento Supabase:', error);
-      setSyncErroreMsg(message);
-      setSyncCloudStatus('error');
-      alert(`Eliminazione non completata: ${message}`);
+      console.error('Errore pulizia cache browser:', error);
+      alert(`Pulizia locale non completata: ${message}`);
     } finally {
       svuotaInCorso.current = false;
-      setSvuotamentoInCorso(false);
+      setPuliziaLocaleInCorso(false);
     }
   };
 
@@ -2829,7 +2799,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     if (userIdAttivo()) {
       const completata = await sincronizzaCloud(aggiornate);
       if (!completata) {
-        alert('Le righe segnaposto sono state rimosse localmente, ma la cancellazione cloud non è stata confermata. Controlla lo stato della sincronizzazione.');
+        alert('Supabase non ha confermato la cancellazione delle righe segnaposto. Controlla lo stato della sincronizzazione.');
         return;
       }
     }
@@ -2985,7 +2955,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
       if (userIdAttivo()) {
         const salvata = await caricaRigaSuCloud(aggiornata);
         if (!salvata) {
-          alert('La verifica è stata salvata su questo dispositivo, ma Supabase non ne ha confermato il salvataggio.');
+          alert('Supabase non ha confermato la verifica della partita. I dati non vengono conservati localmente.');
         }
       }
     }
@@ -4008,44 +3978,58 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
                 <div className="direstats-settings-item-heading">
                   <span className="direstats-settings-icon direstats-settings-icon-blue" aria-hidden="true">▤</span>
                   <div>
-                    <div style={S.settingLabel}>Dati e attività</div>
-                    <div style={S.settingNote}>Partite e riunioni: {partite.length} gare · {impegni.length} impegni</div>
+                    <div style={S.settingLabel}>Dati locali del browser</div>
+                    <div style={S.settingNote}>Rimuove le vecchie copie locali. I dati Supabase restano intatti e vengono ricaricati.</div>
                   </div>
                 </div>
                 <button
                   type="button"
-                  disabled={svuotamentoInCorso}
-                  onClick={() => { void svuotaDatabase(); }}
+                  disabled={puliziaLocaleInCorso}
+                  onClick={() => { void svuotaCacheBrowser(); }}
                   className="direstats-settings-action direstats-settings-row-destructive"
                 >
-                  <span>{svuotamentoInCorso ? 'Eliminazione in corso…' : 'Elimina tutti i dati'}</span>
+                  <span>{puliziaLocaleInCorso ? 'Pulizia in corso…' : 'Pulisci dati locali del browser'}</span>
                   <span aria-hidden="true">›</span>
                 </button>
               </div>
               </div>
 
-              {/* Gestione Singola Partita */}
+              <h2 className="direstats-settings-section-title">Partite e rimborsi</h2>
               <div className="direstats-settings-group">
               <div className="direstats-settings-item">
-                <div style={S.settingLabel}>Partite registrate <span className="direstats-settings-count">{partite.length}</span></div>
+                <div style={S.settingLabel}>Gestisci partite e rimborsi <span className="direstats-settings-count">{partite.length}</span></div>
+                <div style={{ ...S.settingNote, marginTop: '4px' }}>Elimina singole partite o aggiorna lo stato dei rimborsi; le modifiche vengono sincronizzate con Supabase.</div>
                 {partite.length === 0 ? (
                   <p style={{ color: themePalette.muted, fontSize: '13px' }}>Nessuna partita registrata.</p>
                 ) : (
                   <div style={{ maxHeight: '310px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '5px', marginTop: '10px', paddingRight: '4px' }}>
                     {partite.map(p => (
-                      <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px', backgroundColor: themePalette.surface, borderRadius: '16px', border: `1px solid ${themePalette.border}`, marginBottom: '0px' }}>
-                        <div style={{ textAlign: 'left', maxWidth: '70%' }}>
+                      <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '12px', backgroundColor: themePalette.surface, borderRadius: '16px', border: `1px solid ${themePalette.border}`, marginBottom: '0px' }}>
+                        <div style={{ textAlign: 'left', minWidth: 0, flex: 1 }}>
                            <div style={S.catBadge}>{p.categoria}</div>
                            <div style={{ ...S.teams, fontSize: '15px', maxWidth: '100%' }}>{p.squadra1}</div>
                            <div style={{ ...S.teams, fontSize: '15px', maxWidth: '100%' }}>{p.squadra2}</div>
                            <div style={{ ...S.date, marginTop: '4px' }}>{p.data} • {p.importo.toFixed(2)}€</div>
                         </div>
-                        <button
-                          onClick={() => { if(confirm('Eliminare?')) rimuoviPartita(p.id); }}
-                          style={{ backgroundColor: 'rgba(220, 38, 38, 0.1)', color: '#dc2626', border: 'none', padding: '8px 12px', borderRadius: '10px', fontWeight: '700', fontSize: '11px', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', WebkitTapHighlightColor: 'transparent' }}
-                        >
-                          ELIMINA
-                        </button>
+                        <div style={{ display: 'flex', flexShrink: 0, alignItems: 'center', gap: '8px' }}>
+                          <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', color: themePalette.muted, fontSize: '10px', fontWeight: 700 }}>
+                            <input
+                              type="checkbox"
+                              checked={p.percepito}
+                              aria-label={`Rimborso ricevuto: ${p.squadra1} - ${p.squadra2}`}
+                              onChange={() => { void togglePagamentoPartita(p); }}
+                              style={{ width: '20px', height: '20px', accentColor: themePalette.accent, margin: 0 }}
+                            />
+                            Ricevuto
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => { if (window.confirm(`Eliminare ${p.squadra1} - ${p.squadra2}?`)) void rimuoviPartita(p.id); }}
+                            style={{ backgroundColor: 'rgba(220, 38, 38, 0.1)', color: '#dc2626', border: 'none', padding: '8px 12px', borderRadius: '10px', fontWeight: '700', fontSize: '11px', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', WebkitTapHighlightColor: 'transparent' }}
+                          >
+                            ELIMINA
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
