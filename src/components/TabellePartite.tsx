@@ -2469,11 +2469,11 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     partita.notaCorrezione?.trim() || (partita.focusDaCorreggere?.length ?? 0) > 0
   )).slice(0, 5);
   const graficiStagioni = [
-    { id: 'gare', titolo: 'Gare arbitrate', unita: 'gare cumulative', serie: serieStagioni.gare, formattaValore: (valore: number) => `${valore}` },
-    { id: 'voti', titolo: 'Voto medio', unita: 'media cumulativa', serie: serieStagioni.voti, formattaValore: (valore: number) => valore.toFixed(2) },
-    { id: 'rimborsi', titolo: 'Rimborsi', unita: 'euro cumulativi', serie: serieStagioni.rimborsi, formattaValore: (valore: number) => `${valore.toFixed(0)}€` },
-    { id: 'provvedimenti', titolo: 'Provvedimenti', unita: 'conteggio cumulativo', serie: serieStagioni.provvedimenti, formattaValore: (valore: number) => `${valore}` },
-    { id: 'competizioni', titolo: 'Campionato, coppe e amichevoli', unita: 'gare cumulative per stagione', serie: seriePartitePerTipo, formattaValore: (valore: number) => `${valore}` }
+    { id: 'gare', titolo: 'Gare arbitrate', unita: 'gare cumulative', serie: serieStagioni.gare, formattaValore: (valore: number) => `${valore}`, scalaY: undefined },
+    { id: 'voti', titolo: 'Voto medio', unita: 'media cumulativa', serie: serieStagioni.voti, formattaValore: (valore: number) => valore.toFixed(2), scalaY: { minimo: 8.2, massimo: 8.7, passo: 0.1 } },
+    { id: 'rimborsi', titolo: 'Rimborsi', unita: 'euro cumulativi', serie: serieStagioni.rimborsi, formattaValore: (valore: number) => `${valore.toFixed(0)}€`, scalaY: undefined },
+    { id: 'provvedimenti', titolo: 'Provvedimenti', unita: 'conteggio cumulativo', serie: serieStagioni.provvedimenti, formattaValore: (valore: number) => `${valore}`, scalaY: undefined },
+    { id: 'competizioni', titolo: 'Campionato, coppe e amichevoli', unita: 'gare cumulative per stagione', serie: seriePartitePerTipo, formattaValore: (valore: number) => `${valore}`, scalaY: undefined }
   ] as const;
   const salvaPartita = async (tornaAllaLista = false) => {
     if (!s1 || !s2) return alert('Mancano le squadre!');
@@ -3605,6 +3605,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
                     etichette={serieStagioni.mesi}
                     serie={grafico.serie}
                     formattaValore={grafico.formattaValore}
+                    scalaY={grafico.scalaY}
                   />
                 </div>
               ))}
