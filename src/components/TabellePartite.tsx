@@ -1,5 +1,4 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, type CSSProperties } from 'react';
-import { animate, motion, useMotionValue, useReducedMotion } from 'motion/react';
 import { createClient, type Session } from '@supabase/supabase-js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App } from '@capacitor/app';
@@ -1330,20 +1329,19 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
   const touchStartY = useRef<number | null>(null);
   const horizontalSwipeRef = useRef(false);
   const navRef = useRef<HTMLElement | null>(null);
-  const navButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const navIndicatorX = useMotionValue(0);
-  const navIndicatorScale = useMotionValue(1);
-  const prefersReducedMotion = useReducedMotion();
-  const navReleaseVelocityRef = useRef(0);
+  const navIndicatorRef = useRef<HTMLSpanElement | null>(null);
   const navDragRef = useRef<{
     pointerId: number;
     startX: number;
     startY: number;
     grabOffset: number;
-    buttonWidth: number;
     startIndex: number;
+    navLeft: number;
+    buttonWidth: number;
     dragged: boolean;
     cancelled: boolean;
+    positions: Array<{ center: number; offset: number; width: number }>;
+    pressedButton: HTMLButtonElement | null;
     samples: Array<{ x: number; time: number }>;
   } | null>(null);
   const suppressNavClickRef = useRef(false);
@@ -2323,97 +2321,84 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     setActiveTab(tab);
   };
 
-  const leggiPosizioniNav = useCallback((): {
-    navLeft: number;
-    positions: Array<{ left: number; center: number; width: number }>;
-  } | null => {
-    const nav = navRef.current;
-    const buttons = TAB_NAVIGAZIONE.map((_, index) => navButtonRefs.current[index]);
-    if (!nav || buttons.some(button => button === null)) return null;
-
-    const navLeft = nav.getBoundingClientRect().left;
-    const positions = buttons.map(button => {
-      const rect = button!.getBoundingClientRect();
-      return {
-        left: rect.left - navLeft,
-        center: rect.left - navLeft + rect.width / 2,
-        width: rect.width
-      };
-    });
-    return { navLeft, positions };
+  const spostaIndicatoreNav = useCallback((offset: number, animated: boolean) => {
+    const indicator = navIndicatorRef.current;
+    if (!indicator) return;
+    const shouldAnimate = animated && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    indicator.style.transition = shouldAnimate
+      ? 'transform 130ms cubic-bezier(0.22, 1, 0.36, 1)'
+      : 'none';
+    indicator.style.transform = `translate3d(${offset}px, 0, 0)`;
   }, []);
 
-  const animaIndicatoreNav = useCallback((index: number, velocity = 0) => {
-    const geometry = leggiPosizioniNav();
-    const target = geometry?.positions[index];
-    if (!target) return;
-
-    if (prefersReducedMotion) {
-      navIndicatorX.set(target.left);
-      navIndicatorScale.set(1);
-      return;
-    }
-
-    animate(navIndicatorX, target.left, {
-      type: 'spring',
-      bounce: Math.abs(velocity) > 80 ? 0.14 : 0.06,
-      duration: 0.28,
-      velocity
-    });
-    animate(navIndicatorScale, 1, {
-      type: 'spring',
-      bounce: 0.12,
-      duration: 0.24
-    });
-  }, [leggiPosizioniNav, navIndicatorScale, navIndicatorX, prefersReducedMotion]);
-
   useLayoutEffect(() => {
-    const velocity = navReleaseVelocityRef.current;
-    animaIndicatoreNav(TAB_NAVIGAZIONE.indexOf(activeTab), velocity);
-    navReleaseVelocityRef.current = 0;
-  }, [activeTab, animaIndicatoreNav]);
+    const nav = navRef.current;
+    const indicator = navIndicatorRef.current;
+    const button = nav?.querySelector<HTMLButtonElement>(
+      `[data-nav-index="${TAB_NAVIGAZIONE.indexOf(activeTab)}"]`
+    );
+    if (!nav || !indicator || !button) return;
+
+    const offset = button.getBoundingClientRect().left - nav.getBoundingClientRect().left - 8;
+    spostaIndicatoreNav(offset, true);
+  }, [activeTab, spostaIndicatoreNav]);
 
   useEffect(() => {
-    const aggiornaMisure = () => animaIndicatoreNav(TAB_NAVIGAZIONE.indexOf(activeTab));
-    window.addEventListener('resize', aggiornaMisure);
-    return () => window.removeEventListener('resize', aggiornaMisure);
-  }, [activeTab, animaIndicatoreNav]);
+    const aggiornaPosizioneNav = () => {
+      const nav = navRef.current;
+      const button = nav?.querySelector<HTMLButtonElement>(
+        `[data-nav-index="${TAB_NAVIGAZIONE.indexOf(activeTab)}"]`
+      );
+      if (!nav || !button) return;
+
+      const offset = button.getBoundingClientRect().left - nav.getBoundingClientRect().left - 8;
+      spostaIndicatoreNav(offset, false);
+    };
+    window.addEventListener('resize', aggiornaPosizioneNav);
+    return () => window.removeEventListener('resize', aggiornaPosizioneNav);
+  }, [activeTab, spostaIndicatoreNav]);
 
   const handleNavPointerDown = (event: React.PointerEvent<HTMLElement>) => {
     if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
-    const geometry = leggiPosizioniNav();
-    if (!geometry) return;
-
-    const startIndex = geometry.positions.reduce((nearest, position, index, positions) =>
-      Math.abs(event.clientX - (geometry.navLeft + position.center)) <
-      Math.abs(event.clientX - (geometry.navLeft + positions[nearest].center))
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button'));
+    if (buttons.length !== TAB_NAVIGAZIONE.length) return;
+    const navLeft = event.currentTarget.getBoundingClientRect().left;
+    const positions = buttons.map(button => {
+      const rect = button.getBoundingClientRect();
+      return {
+        center: rect.left + rect.width / 2,
+        offset: rect.left - navLeft - 8,
+        width: rect.width
+      };
+    });
+    const startIndex = positions.reduce((nearest, position, index, allPositions) =>
+      Math.abs(event.clientX - position.center) <
+      Math.abs(event.clientX - allPositions[nearest].center)
         ? index
         : nearest,
     0);
-    const position = geometry.positions[startIndex];
-    if (!position) return;
+    const position = positions[startIndex];
+    if (position === undefined) return;
 
-    if (prefersReducedMotion) {
-      navIndicatorX.set(position.left);
-      navIndicatorScale.set(1);
-    } else {
-      animate(navIndicatorX, position.left, { type: 'spring', bounce: 0, duration: 0.18 });
-      navIndicatorScale.set(1.08);
-    }
-
+    const targetButton = event.target instanceof Element ? event.target.closest('button') : null;
+    const pressedButton = targetButton instanceof HTMLButtonElement ? targetButton : null;
+    pressedButton?.setAttribute('data-pressed', 'true');
+    spostaIndicatoreNav(position.offset, true);
     navDragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      grabOffset: event.clientX - (geometry.navLeft + position.center),
-      buttonWidth: position.width,
+      grabOffset: event.clientX - position.center,
       startIndex,
+      navLeft,
+      buttonWidth: position.width,
       dragged: false,
       cancelled: false,
+      positions,
+      pressedButton,
       samples: [{ x: event.clientX, time: performance.now() }]
     };
 
-    const targetButton = event.target instanceof Element ? event.target.closest('button') : null;
     const captureTarget = targetButton instanceof HTMLElement ? targetButton : event.currentTarget;
     captureTarget.setPointerCapture(event.pointerId);
   };
@@ -2427,20 +2412,19 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     if (!drag.dragged && Math.max(Math.abs(deltaX), Math.abs(deltaY)) < 8) return;
     if (!drag.dragged && Math.abs(deltaY) > Math.abs(deltaX)) {
       drag.cancelled = true;
-      animaIndicatoreNav(TAB_NAVIGAZIONE.indexOf(activeTab));
+      drag.pressedButton?.removeAttribute('data-pressed');
+      const activePosition = drag.positions[TAB_NAVIGAZIONE.indexOf(activeTab)];
+      if (activePosition) spostaIndicatoreNav(activePosition.offset, true);
       return;
     }
 
     drag.dragged = true;
-    navRef.current?.setAttribute('data-dragging', 'true');
     event.preventDefault();
-
-    const geometry = leggiPosizioniNav();
-    if (!geometry) return;
-    const minCenter = geometry.navLeft + geometry.positions[0].center;
-    const maxCenter = geometry.navLeft + geometry.positions[geometry.positions.length - 1].center;
+    const minCenter = drag.positions[0].center;
+    const maxCenter = drag.positions[drag.positions.length - 1].center;
     const center = Math.min(maxCenter, Math.max(minCenter, event.clientX - drag.grabOffset));
-    navIndicatorX.set(center - geometry.navLeft - drag.buttonWidth / 2);
+    const offset = center - drag.navLeft - drag.buttonWidth / 2 - 8;
+    spostaIndicatoreNav(offset, false);
 
     const now = performance.now();
     drag.samples = [...drag.samples, { x: event.clientX, time: now }].slice(-4);
@@ -2450,8 +2434,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
     const drag = navDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
 
-    const geometry = leggiPosizioniNav();
-    const samples = drag.samples;
+    const samples = [...drag.samples, { x: event.clientX, time: performance.now() }].slice(-4);
     const firstSample = samples[0];
     const lastSample = samples[samples.length - 1];
     const elapsed = firstSample && lastSample ? Math.max(1, lastSample.time - firstSample.time) : 1;
@@ -2459,56 +2442,53 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
       ? Math.max(-1800, Math.min(1800, ((lastSample.x - firstSample.x) / elapsed) * 1000))
       : 0;
 
-    let targetIndex = drag.startIndex;
-    if (geometry && !drag.cancelled) {
+    let targetIndex: number;
+    if (!drag.cancelled) {
       if (drag.dragged) {
-        const minCenter = geometry.navLeft + geometry.positions[0].center;
-        const maxCenter = geometry.navLeft + geometry.positions[geometry.positions.length - 1].center;
+        const minCenter = drag.positions[0].center;
+        const maxCenter = drag.positions[drag.positions.length - 1].center;
         const currentCenter = Math.min(maxCenter, Math.max(minCenter, event.clientX - drag.grabOffset));
         const deceleration = 0.99;
         const projectedCenter = currentCenter + (velocity / 1000) * deceleration / (1 - deceleration);
         const targetCenter = Math.min(maxCenter, Math.max(minCenter, projectedCenter));
-        targetIndex = geometry.positions.reduce((nearest, position, index, positions) =>
-          Math.abs(targetCenter - (geometry.navLeft + position.center)) <
-          Math.abs(targetCenter - (geometry.navLeft + positions[nearest].center))
+        targetIndex = drag.positions.reduce((nearest, position, index, positions) =>
+          Math.abs(targetCenter - position.center) <
+          Math.abs(targetCenter - positions[nearest].center)
             ? index
             : nearest,
         0);
       } else {
-        targetIndex = geometry.positions.reduce((nearest, position, index, positions) =>
-          Math.abs(event.clientX - (geometry.navLeft + position.center)) <
-          Math.abs(event.clientX - (geometry.navLeft + positions[nearest].center))
+        targetIndex = drag.positions.reduce((nearest, position, index, positions) =>
+          Math.abs(event.clientX - position.center) <
+          Math.abs(event.clientX - positions[nearest].center)
             ? index
             : nearest,
         0);
       }
+    } else {
+      targetIndex = TAB_NAVIGAZIONE.indexOf(activeTab);
     }
 
     navDragRef.current = null;
-    navRef.current?.removeAttribute('data-dragging');
+    drag.pressedButton?.removeAttribute('data-pressed');
+    const targetPosition = drag.positions[targetIndex];
+    if (targetPosition) spostaIndicatoreNav(targetPosition.offset, true);
     suppressNavClickRef.current = true;
     window.setTimeout(() => { suppressNavClickRef.current = false; }, 0);
 
-    if (drag.cancelled) {
-      animaIndicatoreNav(TAB_NAVIGAZIONE.indexOf(activeTab));
-      return;
-    }
-
-    navReleaseVelocityRef.current = velocity;
+    if (drag.cancelled) return;
     const targetTab = TAB_NAVIGAZIONE[targetIndex];
     if (!targetTab) return;
-    if (targetTab === activeTab) {
-      animaIndicatoreNav(targetIndex, velocity);
-    } else {
-      navigaTab(targetTab);
-    }
+    navigaTab(targetTab);
   };
 
   const handleNavPointerCancel = (event: React.PointerEvent<HTMLElement>) => {
-    if (navDragRef.current?.pointerId !== event.pointerId) return;
+    const drag = navDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    drag.pressedButton?.removeAttribute('data-pressed');
+    const activePosition = drag.positions[TAB_NAVIGAZIONE.indexOf(activeTab)];
+    if (activePosition) spostaIndicatoreNav(activePosition.offset, true);
     navDragRef.current = null;
-    navRef.current?.removeAttribute('data-dragging');
-    animaIndicatoreNav(TAB_NAVIGAZIONE.indexOf(activeTab));
   };
 
   const handleNavClick = (tab: TabNavigazione) => {
@@ -4316,24 +4296,20 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
         onPointerUp={handleNavPointerUp}
         onPointerCancel={handleNavPointerCancel}
       >
-        <motion.span
+        <span
+          ref={navIndicatorRef}
           aria-hidden="true"
           className="direstats-tabbar-indicator"
-          style={{
-            x: navIndicatorX,
-            scale: navIndicatorScale,
-            backgroundColor: theme === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.07)',
-            borderColor: theme === 'dark' ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.12)'
-          }}
+          style={{ backgroundColor: themePalette.surfaceAlt }}
         />
-        <button ref={element => { navButtonRefs.current[0] = element; }} type="button" aria-label="Home" aria-current={activeTab === 'home' ? 'page' : undefined} onClick={() => handleNavClick('home')} style={{ ...S.navItem, ...getNavItemAnimation(0), backgroundColor: 'transparent' }}>
+        <button data-nav-index="0" type="button" aria-label="Home" aria-current={activeTab === 'home' ? 'page' : undefined} onClick={() => handleNavClick('home')} style={{ ...S.navItem, ...getNavItemAnimation(0), backgroundColor: 'transparent' }}>
           <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke={activeTab === 'home' ? themePalette.accent : themePalette.muted} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z" />
           </svg>
           <span className="direstats-nav-label" style={{ ...S.navLabel, color: activeTab === 'home' ? themePalette.accent : themePalette.muted }}>Home</span>
         </button>
 
-        <button ref={element => { navButtonRefs.current[1] = element; }} type="button" aria-label="Impegni" aria-current={activeTab === 'partite' ? 'page' : undefined} onClick={() => handleNavClick('partite')} style={{ ...S.navItem, ...getNavItemAnimation(1), backgroundColor: 'transparent' }}>
+        <button data-nav-index="1" type="button" aria-label="Impegni" aria-current={activeTab === 'partite' ? 'page' : undefined} onClick={() => handleNavClick('partite')} style={{ ...S.navItem, ...getNavItemAnimation(1), backgroundColor: 'transparent' }}>
           <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke={activeTab === 'partite' ? themePalette.accent : themePalette.muted} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="12" r="9" />
             <path d="m12 7 3 2.2-1.1 3.6h-3.8L9 9.2 12 7Zm-8.1 3.1 5.2-.9m8.9.9-5.1-.9M9.4 12.8l-2.8 4.1m8-4.1 2.8 4.1M12 7V3m-2.4 13.8 2.4 1.8 2.4-1.8" />
@@ -4341,7 +4317,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
           <span className="direstats-nav-label" style={{ ...S.navLabel, color: activeTab === 'partite' ? themePalette.accent : themePalette.muted }}>Impegni</span>
         </button>
 
-        <button ref={element => { navButtonRefs.current[2] = element; }} type="button" aria-label="Statistiche" aria-current={activeTab === 'statistiche' ? 'page' : undefined} onClick={() => handleNavClick('statistiche')} style={{ ...S.navItem, ...getNavItemAnimation(2), backgroundColor: 'transparent' }}>
+        <button data-nav-index="2" type="button" aria-label="Statistiche" aria-current={activeTab === 'statistiche' ? 'page' : undefined} onClick={() => handleNavClick('statistiche')} style={{ ...S.navItem, ...getNavItemAnimation(2), backgroundColor: 'transparent' }}>
           <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke={activeTab === 'statistiche' ? themePalette.accent : themePalette.muted} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <path d="M4 20V13m5 7V8m5 12V4m5 16v-9" />
             <path d="M2 20h20" />
@@ -4349,7 +4325,7 @@ export function TabellaPartite({ onAuthLoadingChange }: TabellaPartiteProps) {
           <span className="direstats-nav-label" style={{ ...S.navLabel, color: activeTab === 'statistiche' ? themePalette.accent : themePalette.muted }}>Statistiche</span>
         </button>
 
-        <button ref={element => { navButtonRefs.current[3] = element; }} type="button" aria-label="Profilo" aria-current={activeTab === 'profilo' ? 'page' : undefined} onClick={() => handleNavClick('profilo')} style={{ ...S.navItem, ...getNavItemAnimation(3), backgroundColor: 'transparent' }}>
+        <button data-nav-index="3" type="button" aria-label="Profilo" aria-current={activeTab === 'profilo' ? 'page' : undefined} onClick={() => handleNavClick('profilo')} style={{ ...S.navItem, ...getNavItemAnimation(3), backgroundColor: 'transparent' }}>
           <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke={activeTab === 'profilo' ? themePalette.accent : themePalette.muted} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="8" r="3.5" />
             <path d="M5 20v-1.5a7 7 0 0 1 14 0V20H5Z" />
