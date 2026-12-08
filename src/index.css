@@ -1752,6 +1752,56 @@ button.direstats-next-card:active {
   font-weight: 650;
 }
 
+.direstats-tabbar .direstats-tabbar-indicator {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  width: calc((100% - 28px) / 4);
+  height: 56px;
+  border: 1px solid;
+  border-radius: 18px;
+  pointer-events: none;
+  z-index: 0;
+  transform-origin: center;
+  will-change: transform;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 14px rgba(0, 0, 0, 0.14);
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+}
+
+.direstats-tabbar button {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.direstats-tabbar button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .direstats-tabbar[data-theme='dark'] .direstats-tabbar-indicator {
+    background: #30343b !important;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .direstats-tabbar[data-theme='light'] .direstats-tabbar-indicator {
+    background: #e7e8eb !important;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .direstats-tabbar .direstats-tabbar-indicator {
+    border-width: 2px;
+    box-shadow: none;
+  }
+}
+
 @media (max-width: 600px) {
   .direstats-home-charts,
   .direstats-season-charts {
